@@ -47,7 +47,17 @@ pub fn set_clipboard_text(text: &str) -> io::Result<()> {
     // `GlobalUnlock` ile bırakılır. `SetClipboardData` başarılı olursa blok sahipliği panoya geçer
     // (serbest bırakılmaz); başarısızsa blok sızar (yalnızca test sürecinde, bilinçli ve önemsiz).
     unsafe {
-        OpenClipboard(None).map_err(io::Error::other)?;
+        // Pano tek seferde tek süreç tarafından açılabilir; test edilen uygulama bir önceki
+        // değişikliği o anda okuyor olabilir. Kısa aralıklarla yeniden dene.
+        let mut opened = OpenClipboard(None);
+        for _ in 0..40 {
+            if opened.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            opened = OpenClipboard(None);
+        }
+        opened.map_err(io::Error::other)?;
         let result = (|| -> io::Result<()> {
             EmptyClipboard().map_err(io::Error::other)?;
             let h = GlobalAlloc(GMEM_MOVEABLE, bytes).map_err(io::Error::other)?;

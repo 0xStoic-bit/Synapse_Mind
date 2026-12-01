@@ -651,7 +651,7 @@ fn main() {
         date: today_utc(),
         findings: attributed,
         dumps: dumps_by_role,
-        uia_live: None,
+        uia_live: measure_uia_live_window(),
         own_image: exe
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -686,6 +686,35 @@ fn main() {
     println!(
         "SONUC: uygulama + alt surec dokumlerinde ham sir / anahtar / HMAC anahtari bulunamadi -> PASS"
     );
+}
+
+/// UIA işçisinin canlı penceresini `gate2-uia-latency --live-only` ile ölçer (uygulama kapandıktan
+/// sonra, dökümlerle çakışmasın diye). Release derlemesi varsa o, yoksa bu ikilinin yanındaki
+/// kullanılır; ikisi de yoksa ölçüm yapılmaz ve tabloda "ölçülmedi" kalır.
+#[cfg(windows)]
+fn measure_uia_live_window() -> Option<s_gate2::attrib::LiveWindow> {
+    let here = std::env::current_exe().ok()?;
+    let dir = here.parent()?;
+    let release = dir.join("../release/gate2-uia-latency.exe");
+    let sibling = dir.join("gate2-uia-latency.exe");
+    let (exe, debug_build) = if release.exists() {
+        (release, false)
+    } else if sibling.exists() {
+        (sibling, dir.ends_with("debug"))
+    } else {
+        println!(
+            "-- UIA canli pencere: gate2-uia-latency bulunamadi (--features uia-worker ile derleyin)"
+        );
+        return None;
+    };
+    let out = std::process::Command::new(&exe)
+        .args(["--live-only", "--samples", "40"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let w = s_gate2::attrib::parse_live_window(&text, debug_build);
+    println!("-- UIA canli pencere ({}): {w:?}", exe.display());
+    w
 }
 
 /// `src-tauri/Cargo.toml` içindeki paket sürümü ("v0.1.1"); okunamazsa "v?".

@@ -530,6 +530,8 @@ pub(crate) mod win32 {
         inner: Mutex<PoolInner>,
         cv: Condvar,
         spawned_count: AtomicU64,
+        /// Son okumada isteğin yazılmasından işçinin toplanmasına kadar geçen süre (µs, 0 = yok).
+        last_live_us: AtomicU64,
     }
 
     impl WorkerPool {
@@ -574,6 +576,7 @@ pub(crate) mod win32 {
                 }),
                 cv: Condvar::new(),
                 spawned_count: AtomicU64::new(0),
+                last_live_us: AtomicU64::new(0),
             });
 
             // Başlangıçta bir işçiyi ısıtıp `SRWR` el sıkışmasını doğrula.
@@ -600,6 +603,15 @@ pub(crate) mod win32 {
         pub(crate) fn has_ready_standby(&self) -> bool {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             matches!(g.slot, StandbySlot::Ready(_))
+        }
+
+        /// Ham metnin işçide bulunabileceği sürenin üst sınırı: istek yazılmadan hemen önce
+        /// başlar, işçi süreç sonlanıp toplandığında biter.
+        pub(crate) fn last_live_window(&self) -> Option<Duration> {
+            match self.last_live_us.load(Ordering::Relaxed) {
+                0 => None,
+                us => Some(Duration::from_micros(us)),
+            }
         }
 
         pub(crate) fn spawned_count(&self) -> u64 {
@@ -895,6 +907,7 @@ pub(crate) mod win32 {
             config: &SensorConfig,
         ) -> UiaExtraction {
             let timeout = config.uia_worker_timeout.max(Duration::from_millis(50));
+            self.last_live_us.store(0, Ordering::Relaxed);
             let worker = match self.acquire_worker(timeout) {
                 Ok(w) => w,
                 Err(reason) => return failed(reason),
@@ -931,6 +944,7 @@ pub(crate) mod win32 {
             let req_bytes = encode_request(req);
 
             let watchdog = Watchdog::arm(Arc::clone(&token), timeout);
+            let live_start = std::time::Instant::now();
             let write_ok = stdin.write_all(&req_bytes).is_ok() && stdin.flush().is_ok();
             drop(stdin);
 
@@ -948,6 +962,8 @@ pub(crate) mod win32 {
             }
             // Okuma bitti (ya da hata): tek kullanımlık işçiyi derhal öldür ve topla.
             terminate_and_reap(child, &token, pid, &pids);
+            let live_us = u64::try_from(live_start.elapsed().as_micros()).unwrap_or(u64::MAX);
+            self.last_live_us.store(live_us.max(1), Ordering::Relaxed);
 
             // Aktif moddaysa arka planda bir sonraki tek kullanımlık yedeği ısıt.
             self.start_background_warm();
@@ -1061,6 +1077,8 @@ pub struct ExtractionStats {
     pub text_len: usize,
     pub node_count: u32,
     pub empty_reason: Option<&'static str>,
+    /// Yalnızca işçi kipinde: ham metnin işçi süreçte bulunabileceği sürenin üst sınırı.
+    pub worker_live: Option<std::time::Duration>,
 }
 
 /// Gecikme ölçümü için UIA arka ucu (üretim hattıyla AYNI kod yolu). Metin döndürmez; çıkarılan
@@ -1093,10 +1111,15 @@ impl UiaProbe {
         {
             let hwnd = windows::Win32::Foundation::HWND(hwnd_raw as *mut core::ffi::c_void);
             let ex = self.backend.extract(hwnd, &self.config);
+            let worker_live = match &self.backend {
+                win32::UiaBackend::InProcess(_) => None,
+                win32::UiaBackend::Worker(pool) => pool.last_live_window(),
+            };
             ExtractionStats {
                 text_len: ex.text.len(),
                 node_count: ex.node_count,
                 empty_reason: ex.empty_reason,
+                worker_live,
             }
         }
         #[cfg(not(windows))]
@@ -1106,6 +1129,7 @@ impl UiaProbe {
                 text_len: 0,
                 node_count: 0,
                 empty_reason: Some("unsupported_platform"),
+                worker_live: None,
             }
         }
     }

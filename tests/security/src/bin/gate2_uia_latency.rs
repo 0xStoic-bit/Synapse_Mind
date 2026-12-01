@@ -1,5 +1,7 @@
 //! UIA çıkarım gecikmesi: süreç içi UIA ile tek kullanımlık işçi süreç (aynı `s_sensor::UiaProbe`
 //! yolu), hedef pencere ayrı süreçte. `gate2-uia-latency [--samples N]` → p50/p95/p99 (ms).
+//! `--live-only`: yalnızca işçinin canlı penceresini ölçer ve tek bir `LIVE_WINDOW` satırı yazar
+//! (`gate2-app` bu satırı zeroize tablosuna ekler).
 
 #[cfg(windows)]
 #[path = "../synthetic.rs"]
@@ -53,6 +55,7 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(60);
+    let live_only = args.iter().any(|a| a == "--live-only");
 
     let mut host = Command::new(std::env::current_exe().unwrap())
         .arg("--host-window")
@@ -72,10 +75,15 @@ fn main() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     println!("hedef pencere (ayri surec) hwnd=0x{hwnd:x}, ornek={samples}");
 
-    for (label, iso) in [
-        ("InProcess (eski yol)", s_sensor::UiaIsolation::InProcess),
-        ("Worker (tek atimlik surec)", s_sensor::UiaIsolation::Worker),
-    ] {
+    let modes: &[(&str, s_sensor::UiaIsolation)] = if live_only {
+        &[("Worker (tek atimlik surec)", s_sensor::UiaIsolation::Worker)]
+    } else {
+        &[
+            ("InProcess (eski yol)", s_sensor::UiaIsolation::InProcess),
+            ("Worker (tek atimlik surec)", s_sensor::UiaIsolation::Worker),
+        ]
+    };
+    for &(label, iso) in modes {
         let cfg = s_sensor::SensorConfig {
             uia_isolation: iso,
             ..s_sensor::SensorConfig::default()
@@ -87,11 +95,19 @@ fn main() {
             let _ = probe.extract_stats(hwnd);
         }
         let mut v = Vec::with_capacity(samples);
+        let mut live = Vec::with_capacity(samples);
         let mut last = None;
         for _ in 0..samples {
+            // Gerçek kullanımda odak olayları aralıklıdır; yedek işçinin ısınmasına zaman tanı.
+            if iso == s_sensor::UiaIsolation::Worker {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
             let t = Instant::now();
             let s = probe.extract_stats(hwnd);
             v.push(t.elapsed().as_secs_f64() * 1e3);
+            if let Some(w) = s.worker_live {
+                live.push(w.as_secs_f64() * 1e3);
+            }
             last = Some(s);
         }
         let s = last.unwrap();
@@ -99,6 +115,24 @@ fn main() {
             "{label}: son ornek text_len={} node_count={} empty_reason={:?}",
             s.text_len, s.node_count, s.empty_reason
         );
+        if iso == s_sensor::UiaIsolation::Worker {
+            if live.is_empty() {
+                println!("LIVE_WINDOW olculemedi");
+            } else {
+                let n = live.len();
+                report("Worker canli pencere (ust sinir)", live.clone());
+                live.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                println!(
+                    "LIVE_WINDOW p50_ms={:.2} p95_ms={:.2} n={n} text_len={}",
+                    percentile(&live, 50.0),
+                    percentile(&live, 95.0),
+                    s.text_len
+                );
+            }
+        }
+        if live_only {
+            break;
+        }
         report(label, v);
         if iso == s_sensor::UiaIsolation::Worker {
             let mut v = Vec::with_capacity(samples);

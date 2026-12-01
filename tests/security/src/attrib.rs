@@ -103,6 +103,24 @@ pub struct LiveWindow {
     pub p50_ms: f64,
     pub p95_ms: f64,
     pub samples: usize,
+    /// Ölçüm hata ayıklama (debug) derlemesiyle yapıldıysa süreler release'ten uzundur.
+    pub debug_build: bool,
+}
+
+/// `gate2-uia-latency --live-only` çıktısındaki `LIVE_WINDOW p50_ms=.. p95_ms=.. n=..` satırını okur.
+pub fn parse_live_window(output: &str, debug_build: bool) -> Option<LiveWindow> {
+    let line = output.lines().find(|l| l.starts_with("LIVE_WINDOW "))?;
+    let field = |key: &str| {
+        line.split_whitespace()
+            .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+    };
+    let w = LiveWindow {
+        p50_ms: field("p50_ms")?.parse().ok()?,
+        p95_ms: field("p95_ms")?.parse().ok()?,
+        samples: field("n")?.parse().ok()?,
+        debug_build,
+    };
+    (w.samples > 0).then_some(w)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -185,8 +203,11 @@ pub fn zeroize_table(t: &TableInput) -> String {
     let mut uia = zero_status(t.count(&Owner::UiaWorker), workers, "işçi");
     match t.uia_live {
         Some(w) => uia.push_str(&format!(
-            " · ⚠️ işçi canlıyken metin o süreçte: okuma başına p50 {:.0} ms, p95 {:.0} ms (n={})",
-            w.p50_ms, w.p95_ms, w.samples
+            " · ⚠️ işçi canlıyken metin o süreçte: okuma başına p50 {:.0} ms, p95 {:.0} ms (n={}{})",
+            w.p50_ms,
+            w.p95_ms,
+            w.samples,
+            if w.debug_build { ", debug derleme" } else { "" }
         )),
         None => uia.push_str(" · ⚠️ canlı pencere bu koşuda ölçülmedi"),
     }
@@ -478,6 +499,7 @@ mod tests {
             p50_ms: 31.4,
             p95_ms: 44.6,
             samples: 60,
+            debug_build: false,
         });
         let md = zeroize_table(&t);
         assert!(md.contains("❌ Gate 2: 2 bulgu (27 WebView2 dökümü)"));
@@ -486,6 +508,21 @@ mod tests {
         assert!(md.contains("❌ ONNX Runtime imajında 4 bulgu"));
         assert!(md.contains("`comctl32.dll` ×2"));
         assert!(md.contains("p50 31 ms, p95 45 ms (n=60)"));
+    }
+
+    #[test]
+    fn live_window_line_is_parsed_and_rejects_garbage() {
+        let out = "hedef pencere
+LIVE_WINDOW p50_ms=31.42 p95_ms=44.61 n=40 text_len=812
+";
+        let w = parse_live_window(out, true).expect("parsed");
+        assert_eq!(
+            (w.p50_ms, w.p95_ms, w.samples, w.debug_build),
+            (31.42, 44.61, 40, true)
+        );
+        assert!(parse_live_window("LIVE_WINDOW olculemedi", false).is_none());
+        assert!(parse_live_window("LIVE_WINDOW p50_ms=1 p95_ms=2 n=0", false).is_none());
+        assert!(parse_live_window("", false).is_none());
     }
 
     #[test]

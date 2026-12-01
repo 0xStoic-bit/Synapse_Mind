@@ -169,22 +169,21 @@ Bu tablonun dışında kalan, ilgili raporlarda belgelenmiş ek maskeleyici sın
 |---|---|---|---|
 | Uygulamanın kendi yığın tamponları (başlık, süreç adı, UIA gövdesi, pano metni, guard gölge metinleri, süreç içi kitaplıklar) | Evet | `Drop`'ta `zeroize`, `Zeroizing` sarmalayıcıları | ✅ Gate 2: 0 bulgu (5 uygulama dökümü) |
 | Uygulamanın thread yığıtları (guard yığın kalıntıları dahil) | Dolaylı | Her paketten sonra 192 KiB yığın silme | ✅ Gate 2: 0 bulgu (5 uygulama dökümü) |
-| `UIAutomationCore.dll` iç kopyaları | Hayır | Okuma tek kullanımlık işçi süreçte; süreç ölünce çekirdek sayfaları sıfırlar | ✅ Gate 2: 0 bulgu (5 işçi dökümü) · ⚠️ canlı pencere bu koşuda ölçülmedi |
+| `UIAutomationCore.dll` iç kopyaları | Hayır | Okuma tek kullanımlık işçi süreçte; süreç ölünce çekirdek sayfaları sıfırlar | ✅ Gate 2: 0 bulgu (5 işçi dökümü) · ⚠️ işçi canlıyken metin o süreçte: okuma başına p50 48 ms, p95 53 ms (n=40) |
 | Pano: Windows'un ve kaynak uygulamanın kopyası | Hayır | Kendi okuma kopyamız silinir (1. satırda sayılır); pano içeriği kullanıcıya aittir | ➖ OS kopyası kapsam dışı |
 | WebView2 (arayüz) süreçleri | Hayır | Arayüze yalnızca maskeli sonuç DTO'ları gider | ✅ Gate 2: 0 bulgu (31 WebView2 dökümü) |
 | SQLCipher anahtarı ve HMAC anahtarı (her biçim, K1 hariç) | SQLCipher'ın kendi silmesi | `PRAGMA cipher_memory_security = ON` | ✅ Gate 2: 0 bulgu (41 süreç dökümü) |
 | ONNX Runtime (gömme modeli) | Hayır | Modele yalnızca maskelenmiş metin gider | ✅ ONNX Runtime imajında 0 · ➖ yığın tamponları uygulama yığınından ayrılamaz (1. satırda sayılır) |
 | DbKey'in OS rastgele sayı üreteci tamponundaki kalıntısı (K1) | Hayır | Kabul edilmiş risk | ✅ Gate 2: bu koşuda 0 (kabul edilmiş risk, koşudan koşuya değişir) |
-| Windows masaüstü yığını ve diğer paylaşılan bölümler | Hayır | İşletim sistemi davranışı, tüm GUI süreçlerinde paylaşılır | ➖ Belgelenmiş sınır: paylaşılan bölümlerde 452 eşleşme |
+| Windows masaüstü yığını ve diğer paylaşılan bölümler | Hayır | İşletim sistemi davranışı, tüm GUI süreçlerinde paylaşılır | ➖ Belgelenmiş sınır: paylaşılan bölümlerde 265 eşleşme |
 | Pagefile, hazırda bekletme dosyası, çekirdek tamponları | Hayır | Tam disk şifrelemesi (BitLocker) önerilir | ❌ Ölçülmedi (MiniDump yalnızca kullanıcı kipi belleği görür) |
 
 ✅ ölçülerek doğrulandı · ⚠️ doğrulandı, açık kalan bir pencere ya da kabul edilmiş risk var · ➖ tasarım gereği kapsam dışı · ❌ henüz ölçülmedi
 
-Süreç içi yığındaki bir baytın hangi kitaplığa ait olduğu dökümden çıkarılamaz; SQLCipher ve ONNX Runtime uygulamanın yığınını paylaştığı için oradaki bulgular ilk satırda sayılır. Modül adı yalnızca modül imajındaki bulgular için kesindir.
+Süreç içi yığındaki bir baytın hangi kitaplığa ait olduğu dökümden çıkarılamaz; SQLCipher ve ONNX Runtime uygulamanın yığınını paylaştığı için oradaki bulgular ilk satırda sayılır. Modül adı yalnızca modül imajındaki bulgular için kesindir. UIA işçisinin canlı penceresi, isteğin işçiye yazılmasından işçi sürecin sonlanıp toplanmasına kadar geçen süredir (ham metnin işçide bulunabileceği sürenin üst sınırı); her Gate 2 koşusunun sonunda `gate2-uia-latency --live-only` ile 40 okumada ölçülür.
 
 **Planlanan iş:**
 
-- UIA işçisinin canlı penceresini (ham metnin işçide bulunduğu süre) her sürümde ölçüp tabloya eklemek.
 - Bellek baskısı altında pagefile'a yazılan sayfalar için ölçüm yöntemi araştırmak.
 - K1 kalıntısını azaltmak için anahtar üretim yolunu incelemek.
 
