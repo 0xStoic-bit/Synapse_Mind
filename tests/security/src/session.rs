@@ -29,6 +29,7 @@ pub struct LocatedHit {
     pub offset: u64,
     pub va: Option<u64>,
     pub region: String,
+    pub module: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -236,6 +237,7 @@ pub fn run_session_hook(
                 offset: h.offset,
                 va: loc.va,
                 region: loc.region,
+                module: loc.module,
             }
         })
         .collect();
@@ -290,6 +292,7 @@ fn scan_children(
                     offset: h.offset,
                     va: loc.va,
                     region: loc.region,
+                    module: loc.module,
                 },
             ));
         }

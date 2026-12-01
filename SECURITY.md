@@ -162,27 +162,29 @@ Bu tablonun dışında kalan, ilgili raporlarda belgelenmiş ek maskeleyici sın
 
 ## Zeroize kapsamı (izlenen çalışma)
 
-`zeroize` yalnızca Synapse Mind'ın kendi sahip olduğu belleği silebilir. İşletim sisteminin, kitaplıkların ve diğer süreçlerin tuttuğu kopyalar onun erişimi dışındadır. Bu tablo, hangi bellek bölgesinin nasıl korunduğunu ve bunun bugün **ölçülerek doğrulanıp doğrulanmadığını** gösterir. Her sürümde Gate 2 sonuçlarıyla güncellenir. Takip: [#1](https://github.com/0xStoic-bit/Synapse_Mind/issues/1).
+`zeroize` yalnızca Synapse Mind'ın kendi sahip olduğu belleği silebilir. İşletim sisteminin, kitaplıkların ve diğer süreçlerin tuttuğu kopyalar onun erişimi dışındadır. Bu tablo, hangi bellek bölgesinin nasıl korunduğunu ve bunun bugün **ölçülerek doğrulanıp doğrulanmadığını** gösterir. Tablo elle yazılmaz: Gate 2 her bulguyu sahibine (uygulama yığını, thread yığıtı, UIA işçisi, WebView2, anahtar, modül imajı, paylaşılan OS bölümü) göre sınıflandırır ve `gate2-app --zeroize-report` ile üretir. Takip: [#1](https://github.com/0xStoic-bit/Synapse_Mind/issues/1).
 
+<!-- gate2-app tarafından üretildi: v0.1.1 · 2026-12-01 · döküm: uygulama 5, UIA işçisi 5, WebView2 31 -->
 | Bellek bölgesi | `zeroize` ulaşır mı | Koruma | Doğrulama durumu (v0.1.1) |
 |---|---|---|---|
-| Uygulamanın kendi ham tamponları (başlık, süreç adı, UIA gövdesi, pano metni, guard gölge metinleri) | Evet | `Drop`'ta `zeroize`, `Zeroizing` sarmalayıcıları | ✅ Gate 2: uygulamaya ait (APP_OWNED) ham sır 0 |
-| Guard'ın yığın kalıntıları ve regex önbellekleri | Dolaylı | Her paketten sonra 192 KiB yığın silme, önbellek ısıtma | ✅ Gate 2 |
-| `UIAutomationCore.dll` iç kopyaları | Hayır | Okuma tek kullanımlık işçi süreçte; süreç ölünce çekirdek sayfaları sıfırlar | ✅ Gate 2: işçi süreçlerde bulgu 0 · ⚠️ işçi canlıyken (okuma başına ~30-45 ms) metin o süreçte bulunur |
-| Pano: Windows'un ve kaynak uygulamanın kopyası | Hayır | Kendi okuma kopyamız silinir; pano içeriğinin kendisi kullanıcıya aittir, silinmez | ✅ Kendi kopyalarımız: Gate 2 0 · ➖ OS kopyası kapsam dışı |
-| WebView2 (arayüz) süreçleri | Hayır | Arayüze ham veri gönderilmez, yalnızca maskeli sonuç DTO'ları | ✅ Gate 2: WebView2 süreçlerinde ham sır 0 |
-| SQLCipher iç tamponları | SQLCipher'ın kendi silmesi | `PRAGMA cipher_memory_security = ON` | ✅ Gate 2: anahtar ve HMAC anahtarı 0 |
-| ONNX Runtime (gömme modeli) tamponları | Hayır | Modele yalnızca maskelenmiş metin gider | ✅ Gate 2 ham sır 0 · ➖ maskeli metin aranmaz |
-| DbKey'in OS rastgele sayı üreteci tamponundaki kalıntısı | Hayır | Kabul edilmiş risk (K1) | ⚠️ Gate 2 ayrık sınıf; koşudan koşuya 0-5 |
-| Windows masaüstü yığını (pencere başlıkları, kontrol metinleri) | Hayır | İşletim sistemi davranışı, tüm GUI süreçlerinde paylaşılır | ➖ Belgelenmiş sınır (ilgisiz `explorer.exe` negatif kontrolü) |
+| Uygulamanın kendi yığın tamponları (başlık, süreç adı, UIA gövdesi, pano metni, guard gölge metinleri, süreç içi kitaplıklar) | Evet | `Drop`'ta `zeroize`, `Zeroizing` sarmalayıcıları | ✅ Gate 2: 0 bulgu (5 uygulama dökümü) |
+| Uygulamanın thread yığıtları (guard yığın kalıntıları dahil) | Dolaylı | Her paketten sonra 192 KiB yığın silme | ✅ Gate 2: 0 bulgu (5 uygulama dökümü) |
+| `UIAutomationCore.dll` iç kopyaları | Hayır | Okuma tek kullanımlık işçi süreçte; süreç ölünce çekirdek sayfaları sıfırlar | ✅ Gate 2: 0 bulgu (5 işçi dökümü) · ⚠️ canlı pencere bu koşuda ölçülmedi |
+| Pano: Windows'un ve kaynak uygulamanın kopyası | Hayır | Kendi okuma kopyamız silinir (1. satırda sayılır); pano içeriği kullanıcıya aittir | ➖ OS kopyası kapsam dışı |
+| WebView2 (arayüz) süreçleri | Hayır | Arayüze yalnızca maskeli sonuç DTO'ları gider | ✅ Gate 2: 0 bulgu (31 WebView2 dökümü) |
+| SQLCipher anahtarı ve HMAC anahtarı (her biçim, K1 hariç) | SQLCipher'ın kendi silmesi | `PRAGMA cipher_memory_security = ON` | ✅ Gate 2: 0 bulgu (41 süreç dökümü) |
+| ONNX Runtime (gömme modeli) | Hayır | Modele yalnızca maskelenmiş metin gider | ✅ ONNX Runtime imajında 0 · ➖ yığın tamponları uygulama yığınından ayrılamaz (1. satırda sayılır) |
+| DbKey'in OS rastgele sayı üreteci tamponundaki kalıntısı (K1) | Hayır | Kabul edilmiş risk | ✅ Gate 2: bu koşuda 0 (kabul edilmiş risk, koşudan koşuya değişir) |
+| Windows masaüstü yığını ve diğer paylaşılan bölümler | Hayır | İşletim sistemi davranışı, tüm GUI süreçlerinde paylaşılır | ➖ Belgelenmiş sınır: paylaşılan bölümlerde 452 eşleşme |
 | Pagefile, hazırda bekletme dosyası, çekirdek tamponları | Hayır | Tam disk şifrelemesi (BitLocker) önerilir | ❌ Ölçülmedi (MiniDump yalnızca kullanıcı kipi belleği görür) |
 
 ✅ ölçülerek doğrulandı · ⚠️ doğrulandı, açık kalan bir pencere ya da kabul edilmiş risk var · ➖ tasarım gereği kapsam dışı · ❌ henüz ölçülmedi
 
+Süreç içi yığındaki bir baytın hangi kitaplığa ait olduğu dökümden çıkarılamaz; SQLCipher ve ONNX Runtime uygulamanın yığınını paylaştığı için oradaki bulgular ilk satırda sayılır. Modül adı yalnızca modül imajındaki bulgular için kesindir.
+
 **Planlanan iş:**
 
-- Gate 2 bulgularını sahip modüle (`UIAutomationCore.dll`, WebView2, SQLCipher, ONNX Runtime, OS) göre otomatik sınıflandırmak ve bu tabloyu her sürümde Gate 2 çıktısından üretmek.
-- UIA işçisinin canlı penceresini (ham metnin işçide bulunduğu süre) her sürümde ölçüp raporlamak.
+- UIA işçisinin canlı penceresini (ham metnin işçide bulunduğu süre) her sürümde ölçüp tabloya eklemek.
 - Bellek baskısı altında pagefile'a yazılan sayfalar için ölçüm yöntemi araştırmak.
 - K1 kalıntısını azaltmak için anahtar üretim yolunu incelemek.
 

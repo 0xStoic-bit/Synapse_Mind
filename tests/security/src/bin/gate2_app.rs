@@ -242,6 +242,15 @@ fn main() {
         }
     };
     let mut k1_accepted: Vec<String> = Vec::new();
+    // Zeroize kapsam tablosu için: her eşleşme grubunun sahibi ve rol başına döküm sayısı.
+    let mut attributed: Vec<s_gate2::attrib::Finding> = Vec::new();
+    let mut dumps_by_role: BTreeMap<s_gate2::attrib::Role, usize> = BTreeMap::new();
+    let as_role = |r: &str| match r {
+        "APP" => s_gate2::attrib::Role::App,
+        "UIA_ISCI" => s_gate2::attrib::Role::UiaWorker,
+        "WEBVIEW2" => s_gate2::attrib::Role::WebView2,
+        _ => s_gate2::attrib::Role::Other,
+    };
     let uia_cnt = std::cell::Cell::new(0usize);
     let mut roles_seen: std::collections::BTreeMap<&'static str, usize> =
         std::collections::BTreeMap::new();
@@ -280,6 +289,10 @@ fn main() {
                     }
                     let hits = scan_file(f.path(), &all).unwrap_or_default();
                     let layout = parse_layout(f.path()).unwrap_or_default();
+                    let role = as_role(role_of(p, root));
+                    *dumps_by_role.entry(role).or_insert(0) += 1;
+                    let mut by_owner: BTreeMap<(s_gate2::attrib::Owner, String), usize> =
+                        BTreeMap::new();
                     let mut app_by: BTreeMap<(&'static str, String, String), usize> =
                         BTreeMap::new();
                     let mut shared_by: BTreeMap<String, usize> = BTreeMap::new();
@@ -301,7 +314,19 @@ fn main() {
                             ui_panel_seen.push(format!("{stage}/{}:{}", p.exe, p.pid));
                             continue;
                         }
-                        let region = layout.locate(h.offset).region;
+                        let loc = layout.locate(h.offset);
+                        let owner = s_gate2::attrib::attribute(
+                            role,
+                            &loc.region,
+                            loc.module.as_deref(),
+                            &all[h.secret].id,
+                            h.enc,
+                            h.part,
+                        );
+                        *by_owner
+                            .entry((owner, all[h.secret].id.clone()))
+                            .or_insert(0) += 1;
+                        let region = loc.region;
                         if owned(&region) {
                             let enc = format!("{:?}/{:?}", h.enc, h.part);
                             *app_by
@@ -353,6 +378,16 @@ fn main() {
                     }
                     for (id, n) in &shared_by {
                         os_shared.push(format!("{stage}/{}:{} {id} x{n}", p.exe, p.pid));
+                    }
+                    for ((owner, id), n) in by_owner {
+                        attributed.push(s_gate2::attrib::Finding {
+                            stage: stage.to_string(),
+                            role,
+                            process: format!("{}:{}", p.exe, p.pid),
+                            owner,
+                            secret_id: id,
+                            count: n,
+                        });
                     }
                 }
                 Err(e) => {
@@ -607,6 +642,35 @@ fn main() {
         "-- SINIF OZETI: sifir_tolerans_bulgulari={by_class:?} DISK={disk_hits} OZ_KAYIT={oz_kayit} K1_KABUL(DbKey son 12/32 bayt, OS RNG)={} surec_rolleri={roles_seen:?}",
         k1_accepted.len()
     );
+    println!(
+        "-- SAHIP OZETI: {:?}",
+        s_gate2::attrib::owner_summary(&attributed)
+    );
+    let table = s_gate2::attrib::zeroize_table(&s_gate2::attrib::TableInput {
+        version: app_version(),
+        date: today_utc(),
+        findings: attributed,
+        dumps: dumps_by_role,
+        uia_live: None,
+        own_image: exe
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    });
+    println!(
+        "-- ZEROIZE KAPSAM TABLOSU
+{table}"
+    );
+    if let Some(path) = args
+        .iter()
+        .position(|a| a == "--zeroize-report")
+        .and_then(|i| args.get(i + 1))
+    {
+        match std::fs::write(path, &table) {
+            Ok(()) => println!("-- zeroize tablosu yazildi: {path}"),
+            Err(e) => println!("-- zeroize tablosu yazilamadi ({path}): {e}"),
+        }
+    }
     if !roles_seen.contains_key("UIA_ISCI") {
         println!(
             "-- NOT: UIA_ISCI sureci gorulmedi (yedek isci bu ikilide yok ya da henuz baslamadi)"
@@ -622,6 +686,39 @@ fn main() {
     println!(
         "SONUC: uygulama + alt surec dokumlerinde ham sir / anahtar / HMAC anahtari bulunamadi -> PASS"
     );
+}
+
+/// `src-tauri/Cargo.toml` içindeki paket sürümü ("v0.1.1"); okunamazsa "v?".
+#[cfg(windows)]
+fn app_version() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/Cargo.toml");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.trim_start().starts_with("version"))
+                .and_then(|l| l.split('"').nth(1).map(|v| format!("v{v}")))
+        })
+        .unwrap_or_else(|| "v?".into())
+}
+
+/// Bugünün UTC tarihi (YYYY-AA-GG); takvim hesabı Howard Hinnant'ın civil_from_days algoritmasıdır.
+#[cfg(windows)]
+fn today_utc() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// Kancanın ikilide olup olmadığı: adlı olay (belirleyici) ve `--gate2-open-panel` bayrağı (bilgi).

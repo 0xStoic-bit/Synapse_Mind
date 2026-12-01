@@ -189,6 +189,8 @@ pub struct Layout {
     pub stacks: Vec<(u32, u64, u64)>,
     /// (taban VA, bölge boyutu, tür) — MemoryInfoList.
     pub regions: Vec<(u64, u64, u32)>,
+    /// (taban VA, imaj boyutu, dosya adı) — ModuleList.
+    pub modules: Vec<(u64, u64, String)>,
 }
 
 const MEM_IMAGE: u32 = 0x0100_0000;
@@ -200,6 +202,20 @@ pub struct Location {
     pub va: Option<u64>,
     /// "stack(tid=N)", "private(heap/other)", "image", "mapped", "unknown".
     pub region: String,
+    /// Adres bir yüklü modülün imajı içindeyse modülün dosya adı (ör. `UIAutomationCore.dll`).
+    pub module: Option<String>,
+}
+
+/// MINIDUMP_STRING (u32 bayt uzunluğu + UTF-16LE) okur; yalnızca dosya adını döndürür.
+fn read_module_name(f: &mut File, rva: u64) -> io::Result<String> {
+    let len = rd_u32(&read_at(f, rva, 4)?, 0) as usize;
+    let raw = read_at(f, rva + 4, len.min(2048))?;
+    let wide: Vec<u16> = raw
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let full = String::from_utf16_lossy(&wide);
+    Ok(full.rsplit(['\\', '/']).next().unwrap_or(&full).to_string())
 }
 
 fn rd_u32(b: &[u8], o: usize) -> u32 {
@@ -216,7 +232,7 @@ fn read_at(f: &mut File, off: u64, len: usize) -> io::Result<Vec<u8>> {
     Ok(v)
 }
 
-/// Minidump başlığını/akış dizinini okur; ThreadList(3), Memory64List(9), MemoryInfoList(16).
+/// Minidump başlığını/akış dizinini okur; ThreadList(3), ModuleList(4), Memory64List(9), MemoryInfoList(16).
 pub fn parse_layout(path: &Path) -> io::Result<Layout> {
     let mut f = File::open(path)?;
     let hdr = read_at(&mut f, 0, 32)?;
@@ -246,6 +262,23 @@ pub fn parse_layout(path: &Path) -> io::Result<Layout> {
                         rd_u64(&d, o + 24),
                         rd_u32(&d, o + 32) as u64,
                     ));
+                }
+            }
+            4 => {
+                // MINIDUMP_MODULE (108 bayt): BaseOfImage u64, SizeOfImage u32, CheckSum u32,
+                // TimeDateStamp u32, ModuleNameRva u32, ...
+                let d = read_at(&mut f, rva, size)?;
+                let cnt = rd_u32(&d, 0) as usize;
+                for m in 0..cnt {
+                    let o = 4 + m * 108;
+                    if o + 108 > d.len() {
+                        break;
+                    }
+                    let base = rd_u64(&d, o);
+                    let sz = rd_u32(&d, o + 8) as u64;
+                    let name = read_module_name(&mut f, rd_u32(&d, o + 20) as u64)
+                        .unwrap_or_else(|_| "?".into());
+                    layout.modules.push((base, sz, name));
                 }
             }
             9 => {
@@ -292,6 +325,7 @@ impl Layout {
             return Location {
                 va: None,
                 region: "unknown".into(),
+                module: None,
             };
         };
         let va = va0 + (file_offset - off0);
@@ -299,8 +333,14 @@ impl Layout {
             return Location {
                 va: Some(va),
                 region: format!("stack(tid={tid})"),
+                module: None,
             };
         }
+        let module = self
+            .modules
+            .iter()
+            .find(|&&(b, z, _)| va >= b && va < b + z)
+            .map(|(_, _, n)| n.clone());
         let region = match self
             .regions
             .iter()
@@ -314,6 +354,7 @@ impl Layout {
         Location {
             va: Some(va),
             region: region.into(),
+            module,
         }
     }
 }

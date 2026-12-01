@@ -5,6 +5,7 @@
 //!
 //! Hedef ikili `s-redteam`'e bağlanmaz; imajında sentetik sır literali bulunmaz.
 
+pub mod attrib;
 pub mod scan;
 pub mod spec;
 pub mod sqlcipher;

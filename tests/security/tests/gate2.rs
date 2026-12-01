@@ -370,3 +370,46 @@ fn guard_real_shaped_low_traffic_inputs_leave_no_residue() {
     }
     assert!(bad.is_empty(), "dusuk trafikte guard kalintisi: {bad:?}");
 }
+
+#[test]
+fn dump_layout_names_modules_of_image_regions() {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("cmd.exe")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("cmd.exe");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let f = s_gate2::dump::TempFile::new("modlist", "dmp");
+    let dumped = s_gate2::winutil::write_full_dump_pid(child.id(), f.path());
+    let _ = child.kill();
+    let _ = child.wait();
+    dumped.expect("dump");
+    let layout = s_gate2::scan::parse_layout(f.path()).expect("layout");
+    let ntdll = layout
+        .modules
+        .iter()
+        .find(|(_, _, n)| n.eq_ignore_ascii_case("ntdll.dll"))
+        .expect("ntdll.dll in module list")
+        .clone();
+    assert!(
+        layout
+            .modules
+            .iter()
+            .any(|(_, _, n)| n.eq_ignore_ascii_case("cmd.exe"))
+    );
+    // ntdll imajına düşen ilk dökülmüş adresin dosya ofseti, modül adıyla geri bulunmalı.
+    let (va, _, off) = layout
+        .ranges
+        .iter()
+        .find(|&&(va, sz, _)| va + sz > ntdll.0 && va < ntdll.0 + ntdll.1)
+        .copied()
+        .expect("ntdll range dumped");
+    let probe_va = va.max(ntdll.0);
+    let loc = layout.locate(off + (probe_va - va));
+    assert_eq!(loc.region, "image");
+    assert_eq!(
+        loc.module.as_deref().map(str::to_ascii_lowercase),
+        Some("ntdll.dll".into())
+    );
+}
