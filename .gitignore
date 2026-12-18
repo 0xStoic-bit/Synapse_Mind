@@ -50,6 +50,15 @@ scripts/
 SYNAPSE_MIND.md
 komutlar.txt
 yapılan.md
+son_yapılanlar.md
+
+# ------------------------------------------------------------------
+# 0xStoa SLM eğitim ortamı ve model ağırlıkları (asla depoya girmez)
+# ------------------------------------------------------------------
+.venv-train/
+out/
+*.gguf
+*.safetensors
 
 # ------------------------------------------------------------------
 # Geliştirme araçları

@@ -1318,14 +1318,64 @@ async function bootstrapPanel(): Promise<void> {
     // Ignore outside Tauri runtime.
   }
 
+  await syncAgentStatus();
+
   const isPreview =
     import.meta.env.DEV &&
     Boolean(new URLSearchParams(window.location.search).get("preview"));
   if (!isPreview) {
     window.setInterval(() => {
       void refreshPanel();
+      void syncAgentStatus();
     }, 5000);
   }
 }
+
+interface AgentStatusDto {
+  mode: "off" | "single_shot" | "warm5m";
+  available: boolean;
+  running: boolean;
+  model_name: string;
+  message: string;
+}
+
+function renderAgentStatus(status: AgentStatusDto): void {
+  const statusEl = document.getElementById("agent-status-text");
+  if (statusEl) {
+    statusEl.textContent = status.message;
+  }
+  document.querySelectorAll<HTMLButtonElement>(".agent-mode-btn").forEach((btn) => {
+    const isActive = btn.dataset.agentMode === status.mode;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+    btn.disabled = !status.available && btn.dataset.agentMode !== "off";
+  });
+}
+
+async function syncAgentStatus(): Promise<void> {
+  try {
+    const status = await invoke<AgentStatusDto>("get_agent_status");
+    renderAgentStatus(status);
+  } catch {
+    // Ignore outside Tauri runtime.
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>(".agent-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.agentMode as AgentStatusDto["mode"] | undefined;
+    if (!mode) {
+      return;
+    }
+    void (async () => {
+      try {
+        const status = await invoke<AgentStatusDto>("set_agent_mode", { mode });
+        renderAgentStatus(status);
+      } catch {
+        // Ignore outside Tauri runtime.
+      }
+    })();
+  });
+});
 
 void bootstrapPanel();

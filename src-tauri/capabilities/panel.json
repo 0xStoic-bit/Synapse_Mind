@@ -16,6 +16,10 @@
     "allow-open-overlay-with-query",
     "allow-set-autostart",
     "allow-get-embedder-status",
-    "allow-retry-embedder-download"
+    "allow-retry-embedder-download",
+    "allow-ask-agent",
+    "allow-get-agent-status",
+    "allow-set-agent-mode",
+    "allow-stop-agent"
   ]
 }

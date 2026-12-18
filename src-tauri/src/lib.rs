@@ -4,6 +4,7 @@ pub mod embedder_ui;
 pub mod gate2_hooks;
 pub mod keystore;
 pub mod singleton;
+pub mod stoa_agent;
 pub mod tray;
 
 use std::path::Path;
@@ -624,6 +625,46 @@ pub mod commands {
             tracker.record(started.elapsed());
         }
         res
+    }
+
+    #[tauri::command]
+    pub async fn ask_agent(
+        window: tauri::WebviewWindow,
+        query: String,
+        agent: tauri::State<'_, Arc<stoa_agent::StoaAgentManager>>,
+        store: tauri::State<'_, SharedMemoryStore>,
+    ) -> Result<stoa_agent::AgentResponseDto, String> {
+        ensure_window_label_in(window.label(), &[OVERLAY_WINDOW_LABEL, PANEL_WINDOW_LABEL])?;
+        stoa_agent::ask_agent(Arc::clone(agent.inner()), Arc::clone(store.inner()), query).await
+    }
+
+    #[tauri::command]
+    pub fn get_agent_status(
+        window: tauri::WebviewWindow,
+        agent: tauri::State<'_, Arc<stoa_agent::StoaAgentManager>>,
+    ) -> Result<stoa_agent::AgentStatusDto, String> {
+        ensure_window_label_in(window.label(), &[OVERLAY_WINDOW_LABEL, PANEL_WINDOW_LABEL])?;
+        Ok(agent.status())
+    }
+
+    #[tauri::command]
+    pub fn set_agent_mode(
+        window: tauri::WebviewWindow,
+        mode: stoa_agent::AgentMode,
+        agent: tauri::State<'_, Arc<stoa_agent::StoaAgentManager>>,
+    ) -> Result<stoa_agent::AgentStatusDto, String> {
+        ensure_window_label_in(window.label(), &[OVERLAY_WINDOW_LABEL, PANEL_WINDOW_LABEL])?;
+        Ok(agent.set_mode(mode))
+    }
+
+    #[tauri::command]
+    pub fn stop_agent(
+        window: tauri::WebviewWindow,
+        agent: tauri::State<'_, Arc<stoa_agent::StoaAgentManager>>,
+    ) -> Result<stoa_agent::AgentStatusDto, String> {
+        ensure_window_label_in(window.label(), &[OVERLAY_WINDOW_LABEL, PANEL_WINDOW_LABEL])?;
+        agent.stop();
+        Ok(agent.status())
     }
 
     /// Hides the overlay window when `Esc` is pressed in the frontend.
@@ -1349,6 +1390,9 @@ pub fn run() {
     let exit_pipeline = Arc::clone(&pipeline);
     let tray_state: SharedTray = Arc::new(Mutex::new(None));
     let setup_tray_state = Arc::clone(&tray_state);
+    let stoa_agent = Arc::new(stoa_agent::StoaAgentManager::new());
+    let setup_stoa_agent = Arc::clone(&stoa_agent);
+    let exit_stoa_agent = Arc::clone(&stoa_agent);
     #[cfg(feature = "gate2-hooks")]
     let gate2_guard: Arc<Mutex<Option<gate2_hooks::Gate2HookGuard>>> = Arc::new(Mutex::new(None));
     #[cfg(feature = "gate2-hooks")]
@@ -1366,6 +1410,7 @@ pub fn run() {
         .manage(Arc::clone(&pipeline))
         .manage(tray_state)
         .manage(search_latency)
+        .manage(stoa_agent)
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
@@ -1428,6 +1473,7 @@ pub fn run() {
             }
             #[cfg(all(windows, feature = "fastembed"))]
             spawn_working_set_trimmer(spawn_embedder.clone());
+            stoa_agent::spawn_agent_idle_reaper(setup_stoa_agent);
 
             #[cfg(feature = "gate2-hooks")]
             {
@@ -1454,7 +1500,11 @@ pub fn run() {
             commands::delete_all_memory,
             commands::set_autostart,
             commands::get_embedder_status,
-            commands::retry_embedder_download
+            commands::retry_embedder_download,
+            commands::ask_agent,
+            commands::get_agent_status,
+            commands::set_agent_mode,
+            commands::stop_agent
         ])
         .build(tauri::generate_context!())
         .expect("error while building synapse-mind");
@@ -1466,6 +1516,7 @@ pub fn run() {
             api.prevent_exit();
         }
         tauri::RunEvent::Exit => {
+            exit_stoa_agent.stop();
             #[cfg(feature = "gate2-hooks")]
             if let Ok(mut slot) = exit_gate2_guard.lock() {
                 drop(slot.take());

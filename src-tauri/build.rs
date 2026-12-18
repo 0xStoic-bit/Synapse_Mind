@@ -16,6 +16,10 @@ fn main() {
             "set_autostart",
             "get_embedder_status",
             "retry_embedder_download",
+            "ask_agent",
+            "get_agent_status",
+            "set_agent_mode",
+            "stop_agent",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

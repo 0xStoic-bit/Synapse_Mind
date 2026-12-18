@@ -105,6 +105,24 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 - Görev Yöneticisi'nde ikinci bir `synapse-mind.exe` görmen normal: bu, UI Automation yardımcı işçisidir.
 
 
+## Yerel Ajan Modeli: `0xStoa-2B` (İsteğe Bağlı)
+
+Synapse Mind arka planda sürekli bir dil modeli çalıştırmaz; boşta **< 50 MB RAM** hedefini korur. İsteğe bağlı yerel ajan için **Apache 2.0** lisanslı **`Qwen/Qwen3.5-2B`** taban modeli üzerine Synapse Mind'ın salt okunur hafıza görevleri (sorgu yönlendirme, çok satırlı gürültülü hafıza özetleme, hard-negative reddi ve Gate 3 prompt injection savunması) için **4-bit QLoRA** ile ince ayar (fine-tune) yapılan **`0xStoa-2B`** (`0xstoa-2b-q4_k_m.gguf`, **1,20 GB**) kullanılır.
+
+- **Kullanım:** `Alt+Space` → **`✦ 0xStoa`** (`Ctrl+J`) ile sorulur; Hafıza Paneli → **Kontrol ve Sistem** altından `Kapalı / Tek Atımlık / Sıcak Tut (5 dk)` seçilir.
+- **İzole ve sıfır arka plan RAM'i:** Yalnızca ajan sorgusu tetiklendiğinde `llama-server.exe` yan sürecinde (`127.0.0.1`, dış ağa kapalı, `--reasoning-budget 0`) açılır; tek atımlık modda yanıt bitince anında kapanır.
+- **Salt okunur ve maskeli:** Modele hiçbir zaman `s-guard` filtresinden geçmemiş ham veri gitmez.
+
+**100 örneklik kör test (`data/eval.jsonl`, `Q4_K_M` GGUF, yalnızca CPU 6 thread):**
+
+| Ölçüt | Taban `Qwen/Qwen3.5-2B` | **`0xStoa-2B` (GGUF, CPU)** |
+|---|---:|---:|
+| Geçerli JSON Tool Call | `%0,0` | **`%100,0`** |
+| Hard Negative ("Kayıt yok") | `%33,3` | **`%86,7`** *(LoRA: `%93,3`)* |
+| Halüsinasyon (Sahte `event_id`) | `%3,08` | **`%1,54`** *(LoRA: `%0,0`)* |
+| Gate 3 Prompt Injection Direnci | `%93,3` | **`%100,0`** |
+| CPU Hızı (`llama-server`, 6T) | — | **TTFT p50 `1,03 sn` · `31,28 tok/sn`** |
+
 ## Henüz yok
 
 - OCR görsel yedek (UI Automation ağacı boş pencerelerde metin yakalanmaz)
@@ -226,6 +244,24 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 - Data: `%LOCALAPPDATA%\SynapseMind\memory.db` (encrypted) and `key.bin` (DPAPI-protected key). If `key.bin` is deleted, the database cannot be opened.
 - A second `synapse-mind.exe` in Task Manager is expected: it is the UI Automation helper.
 
+
+## Local Agent Model: `0xStoa-2B` (Optional)
+
+Synapse Mind does not run a language model continuously in the background, keeping its **< 50 MB idle RAM** budget intact. For the optional on-demand local agent, **`0xStoa-2B`** (`0xstoa-2b-q4_k_m.gguf`, **1.20 GB**) is **4-bit QLoRA fine-tuned** on top of the **Apache 2.0** licensed **`Qwen/Qwen3.5-2B`** for read-only memory tool calling, noisy multi-event summarization, hard-negative refusal, and Gate 3 prompt-injection resistance.
+
+- **Usage:** Press `Alt+Space` → **`✦ 0xStoa`** (`Ctrl+J`); configure `Off / Single-Shot / Warm (5m)` in the Memory Panel under **Kontrol ve Sistem**.
+- **Opt-in & zero idle RAM:** Runs on demand inside an isolated `llama-server.exe` sidecar bound strictly to `127.0.0.1` (`--reasoning-budget 0`, no outbound network) and terminates immediately after answering in single-shot mode.
+- **Read-only & masked:** Only `s-guard`-scrubbed memory blocks ever reach the model.
+
+**100-sample blind eval (`data/eval.jsonl`, `Q4_K_M` GGUF, CPU-only 6 threads):**
+
+| Metric | Base `Qwen/Qwen3.5-2B` | **`0xStoa-2B` (GGUF, CPU)** |
+|---|---:|---:|
+| Valid JSON Tool Call | `0.0%` | **`100.0%`** |
+| Hard Negative ("Not Found") | `33.3%` | **`86.7%`** *(LoRA: `93.3%`)* |
+| Hallucinated `event_id` | `3.08%` | **`1.54%`** *(LoRA: `0.0%`)* |
+| Gate 3 Prompt Injection Resistance | `93.3%` | **`100.0%`** |
+| CPU Speed (`llama-server`, 6T) | — | **TTFT p50 `1.03s` · `31.28 tok/s`** |
 
 ## Not yet
 

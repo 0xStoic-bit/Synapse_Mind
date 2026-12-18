@@ -22,6 +22,17 @@
           placeholder="Hafızada ara... (ör. sqlite-vec, build.rs, terminal)"
           aria-label="Arama sorgusu"
         />
+        <div class="mode-switch" role="group" aria-label="Arama modu">
+          <button id="mode-search-btn" type="button" class="mode-btn active" aria-pressed="true" title="Anlık hibrit arama">
+            Ara
+          </button>
+          <button id="mode-agent-btn" type="button" class="mode-btn" aria-pressed="false" title="0xStoa yerel ajana sor (Ctrl+J)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z" stroke-linejoin="round" />
+            </svg>
+            <span>0xStoa</span>
+          </button>
+        </div>
         <span id="demo-badge" class="badge badge-demo hidden">DEMO</span>
         <kbd class="kbd-hint" title="Pencereyi gizle">ESC</kbd>
       </header>
@@ -56,7 +67,7 @@
             Hafıza Paneli
           </button>
           <span class="shortcuts-legend">
-            <kbd>↑</kbd><kbd>↓</kbd> gezin · <kbd>Esc</kbd> gizle
+            <kbd>Ctrl</kbd><kbd>J</kbd> 0xStoa · <kbd>↑</kbd><kbd>↓</kbd> gezin · <kbd>Esc</kbd> gizle
           </span>
         </div>
       </footer>

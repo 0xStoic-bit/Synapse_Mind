@@ -27,6 +27,16 @@ export interface EmbedderStatusDto {
   message: string | null;
 }
 
+export type AgentModeKind = "off" | "single_shot" | "warm5m";
+
+export interface AgentResponseDto {
+  answer: string;
+  tool_used: string | null;
+  sources: HitDto[];
+  elapsed_ms: number;
+  mode: AgentModeKind;
+}
+
 const DEBOUNCE_MS = 150;
 const SEARCH_LIMIT = 12;
 
@@ -35,6 +45,8 @@ const resultsContainer = document.getElementById("results-container") as HTMLEle
 const statusText = document.getElementById("status-text") as HTMLElement;
 const demoBadge = document.getElementById("demo-badge") as HTMLElement;
 const openPanelBtn = document.getElementById("open-panel-btn") as HTMLButtonElement;
+const modeSearchBtn = document.getElementById("mode-search-btn") as HTMLButtonElement;
+const modeAgentBtn = document.getElementById("mode-agent-btn") as HTMLButtonElement;
 const embedderStrip = document.getElementById("embedder-strip") as HTMLElement;
 const embedderStripText = document.getElementById("embedder-strip-text") as HTMLElement;
 const embedderStripPct = document.getElementById("embedder-strip-pct") as HTMLElement;
@@ -86,6 +98,131 @@ let debounceTimer: number | undefined;
 let activeRequestSeq = 0;
 let selectedIndex = -1;
 let currentHits: HitDto[] = [];
+let agentModeActive = false;
+
+function setAgentModeActive(active: boolean): void {
+  agentModeActive = active;
+  modeSearchBtn.classList.toggle("active", !active);
+  modeSearchBtn.setAttribute("aria-pressed", String(!active));
+  modeAgentBtn.classList.toggle("active", active);
+  modeAgentBtn.setAttribute("aria-pressed", String(active));
+
+  if (active) {
+    searchInput.placeholder = "0xStoa'ya sor... (Enter ile gönder, ör. dün baktığım uçak bileti)";
+    statusText.textContent = "0xStoa modu · sormak için Enter'a basın";
+    if (searchInput.value.trim().length === 0) {
+      renderEmpty("0xStoa yerel ajanına doğal dilde sorun · Enter ile gönderin");
+    }
+  } else {
+    searchInput.placeholder = "Hafızada ara... (ör. sqlite-vec, build.rs, terminal)";
+    if (searchInput.value.trim().length > 0) {
+      void runSearch(searchInput.value);
+    } else {
+      renderEmpty("Aramak için yazmaya başlayın · Alt+Space ile aç/kapat");
+      statusText.textContent = "Hazır";
+    }
+  }
+  searchInput.focus();
+}
+
+function renderAgentResponse(res: AgentResponseDto): void {
+  resultsContainer.replaceChildren();
+  currentHits = res.sources;
+  selectedIndex = res.sources.length > 0 ? 0 : -1;
+
+  const card = document.createElement("article");
+  card.className = "agent-answer-card";
+
+  const head = document.createElement("div");
+  head.className = "agent-answer-head";
+
+  const title = document.createElement("span");
+  title.className = "agent-title";
+  title.textContent = res.tool_used ? `0xStoa-2B · ${res.tool_used}` : "0xStoa-2B";
+
+  const meta = document.createElement("span");
+  meta.className = "agent-meta";
+  meta.textContent = `${(res.elapsed_ms / 1000).toFixed(2)} sn`;
+
+  head.append(title, meta);
+
+  const body = document.createElement("p");
+  body.className = "agent-answer-body";
+  body.textContent = res.answer;
+
+  card.append(head, body);
+  resultsContainer.appendChild(card);
+
+  if (res.sources.length > 0) {
+    const label = document.createElement("div");
+    label.className = "agent-sources-label";
+    label.textContent = `Dayanak kayıtlar (${res.sources.length})`;
+    resultsContainer.appendChild(label);
+
+    res.sources.forEach((hit, index) => {
+      const item = document.createElement("div");
+      item.className = index === selectedIndex ? "result-item selected" : "result-item";
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(index === selectedIndex));
+
+      const topRow = document.createElement("div");
+      topRow.className = "result-top";
+      const appBadge = document.createElement("span");
+      appBadge.className = "app-badge";
+      appBadge.textContent = hit.matched_app;
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "timestamp";
+      timeSpan.textContent = `#${hit.event_id} · ${formatTimestamp(hit.timestamp_ms)}`;
+      topRow.append(appBadge, timeSpan);
+
+      const snippet = document.createElement("div");
+      snippet.className = "snippet";
+      snippet.textContent = hit.summary_snippet;
+
+      item.append(topRow, snippet);
+      item.addEventListener("mouseenter", () => {
+        selectedIndex = index;
+        updateSelectionVisuals();
+      });
+      resultsContainer.appendChild(item);
+    });
+  }
+
+  statusText.textContent = `0xStoa yanıtladı · ${(res.elapsed_ms / 1000).toFixed(2)} sn`;
+}
+
+async function runAgentQuery(rawQuery: string): Promise<void> {
+  const query = rawQuery.trim();
+  if (!query) {
+    return;
+  }
+  const seq = ++activeRequestSeq;
+  currentHits = [];
+  selectedIndex = -1;
+  renderEmpty("0xStoa-2B hafızayı sorguluyor… (ilk açılışta model yüklenir)");
+  statusText.textContent = "0xStoa çalışıyor…";
+
+  try {
+    const res = await invoke<AgentResponseDto>("ask_agent", { query });
+    if (seq !== activeRequestSeq) {
+      return;
+    }
+    renderAgentResponse(res);
+  } catch (err) {
+    if (seq !== activeRequestSeq) {
+      return;
+    }
+    resultsContainer.replaceChildren();
+    const card = document.createElement("article");
+    card.className = "agent-answer-card agent-error";
+    const body = document.createElement("p");
+    body.className = "agent-answer-body";
+    body.textContent = typeof err === "string" ? err : "0xStoa yanıt üretemedi.";
+    card.appendChild(body);
+    resultsContainer.appendChild(card);
+    statusText.textContent = "0xStoa hatası";
+  }
+}
 
 function formatTimestamp(tsMs: number): string {
   const date = new Date(tsMs);
@@ -227,6 +364,9 @@ async function runSearch(rawQuery: string): Promise<void> {
 }
 
 function scheduleSearch(): void {
+  if (agentModeActive) {
+    return;
+  }
   if (debounceTimer !== undefined) {
     window.clearTimeout(debounceTimer);
   }
@@ -257,12 +397,32 @@ openPanelBtn.addEventListener("click", () => {
   void openMemoryPanel();
 });
 
+modeSearchBtn.addEventListener("click", () => {
+  setAgentModeActive(false);
+});
+
+modeAgentBtn.addEventListener("click", () => {
+  setAgentModeActive(true);
+});
+
 searchInput.addEventListener("input", scheduleSearch);
 
 window.addEventListener("keydown", (event: KeyboardEvent) => {
+  if (event.ctrlKey && event.key.toLowerCase() === "j") {
+    event.preventDefault();
+    setAgentModeActive(!agentModeActive);
+    return;
+  }
+
   if (event.ctrlKey && event.key.toLowerCase() === "m") {
     event.preventDefault();
     void openMemoryPanel();
+    return;
+  }
+
+  if (event.key === "Enter" && agentModeActive) {
+    event.preventDefault();
+    void runAgentQuery(searchInput.value);
     return;
   }
 
